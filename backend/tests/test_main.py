@@ -43,6 +43,16 @@ def test_all_routers_mounted(no_static_env):
         assert client.get("/api/portfolio/history").status_code == 200
 
 
+def test_health_check_returns_ok_with_static_mounted(static_env):
+    """Regression test: /api/health must resolve before the catch-all static
+    mount, not fall through to the frontend's 404 page (fin-3at)."""
+    app = create_app()
+    with TestClient(app) as client:
+        response = client.get("/api/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
 def test_static_frontend_not_mounted_when_directory_absent(no_static_env):
     app = create_app()
     with TestClient(app) as client:
