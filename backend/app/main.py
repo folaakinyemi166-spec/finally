@@ -80,8 +80,8 @@ def create_app() -> FastAPI:
 
     app.include_router(create_stream_router(price_cache))
     app.include_router(create_portfolio_router(price_cache))
-    app.include_router(create_watchlist_router(price_cache))
-    app.include_router(create_chat_router(price_cache))
+    app.include_router(create_watchlist_router(price_cache, market_source))
+    app.include_router(create_chat_router(price_cache, market_source))
 
     static_dir = _get_static_dir()
     if static_dir.is_dir():

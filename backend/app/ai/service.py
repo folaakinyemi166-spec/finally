@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 
 from app.db.init import DEFAULT_USER_ID
 from app.market.cache import PriceCache
+from app.market.interface import MarketDataSource
 from app.portfolio.errors import InsufficientCashError, InsufficientSharesError, UnknownTickerError
 from app.portfolio.service import execute_trade, get_portfolio
 
@@ -101,8 +102,11 @@ def _execute_trade_action(
         )
 
 
-def _execute_watchlist_action(
-    conn: sqlite3.Connection, action: WatchlistChangeAction, user_id: str
+async def _execute_watchlist_action(
+    conn: sqlite3.Connection,
+    market_source: MarketDataSource,
+    action: WatchlistChangeAction,
+    user_id: str,
 ) -> ExecutedWatchlistChangeOut:
     ticker = action.ticker.strip().upper()
     if not ticker:
@@ -115,11 +119,12 @@ def _execute_watchlist_action(
             "INSERT OR IGNORE INTO watchlist (id, user_id, ticker, added_at) VALUES (?, ?, ?, ?)",
             (str(uuid.uuid4()), user_id, ticker, _now()),
         )
+        conn.commit()
+        await market_source.add_ticker(ticker)
     else:
-        conn.execute(
-            "DELETE FROM watchlist WHERE user_id = ? AND ticker = ?", (user_id, ticker)
-        )
-    conn.commit()
+        conn.execute("DELETE FROM watchlist WHERE user_id = ? AND ticker = ?", (user_id, ticker))
+        conn.commit()
+        await market_source.remove_ticker(ticker)
     return ExecutedWatchlistChangeOut(ticker=ticker, action=action.action)
 
 
@@ -150,9 +155,10 @@ def _persist_exchange(
     conn.commit()
 
 
-def process_chat(
+async def process_chat(
     conn: sqlite3.Connection,
     price_cache: PriceCache,
+    market_source: MarketDataSource,
     user_message: str,
     user_id: str = DEFAULT_USER_ID,
 ) -> ChatResponseOut:
@@ -170,7 +176,7 @@ def process_chat(
         _execute_trade_action(conn, price_cache, trade, user_id) for trade in llm_response.trades
     ]
     executed_watchlist_changes = [
-        _execute_watchlist_action(conn, change, user_id)
+        await _execute_watchlist_action(conn, market_source, change, user_id)
         for change in llm_response.watchlist_changes
     ]
 

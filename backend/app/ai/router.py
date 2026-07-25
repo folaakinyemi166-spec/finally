@@ -13,20 +13,25 @@ from fastapi import APIRouter, HTTPException
 
 from app.db.connection import get_connection
 from app.market.cache import PriceCache
+from app.market.interface import MarketDataSource
 
 from .errors import LLMResponseError
 from .schemas import ChatRequest, ChatResponseOut
 from .service import process_chat
 
 
-def create_chat_router(price_cache: PriceCache, db_path: str | Path | None = None) -> APIRouter:
+def create_chat_router(
+    price_cache: PriceCache,
+    market_source: MarketDataSource,
+    db_path: str | Path | None = None,
+) -> APIRouter:
     router = APIRouter(prefix="/api/chat", tags=["chat"])
 
     @router.post("", response_model=ChatResponseOut)
-    def post_chat(payload: ChatRequest) -> ChatResponseOut:
+    async def post_chat(payload: ChatRequest) -> ChatResponseOut:
         conn = get_connection(db_path)
         try:
-            return process_chat(conn, price_cache, payload.message)
+            return await process_chat(conn, price_cache, market_source, payload.message)
         except LLMResponseError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         finally:

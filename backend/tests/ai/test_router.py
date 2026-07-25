@@ -7,10 +7,16 @@ from fastapi.testclient import TestClient
 from app.ai.router import create_chat_router
 from app.db.init import create_schema, seed_default_data
 from app.market.cache import PriceCache
+from tests.support import RecordingMarketDataSource
 
 
 @pytest.fixture
-def client(tmp_path):
+def market_source():
+    return RecordingMarketDataSource()
+
+
+@pytest.fixture
+def client(tmp_path, market_source):
     db_path = tmp_path / "test.db"
 
     import sqlite3
@@ -24,7 +30,7 @@ def client(tmp_path):
     price_cache.update("AAPL", 100.0)
 
     app = FastAPI()
-    app.include_router(create_chat_router(price_cache, db_path=db_path))
+    app.include_router(create_chat_router(price_cache, market_source, db_path=db_path))
     return TestClient(app)
 
 
@@ -43,6 +49,11 @@ class TestChatEndpoint:
         body = response.json()
         assert body["trades"][0]["ticker"] == "AAPL"
         assert body["trades"][0]["price"] == 100.0
+
+    def test_watchlist_add_message_syncs_market_source(self, client, market_source):
+        response = client.post("/api/chat", json={"message": "add PYPL to my watchlist"})
+        assert response.status_code == 200
+        assert market_source.added == ["PYPL"]
 
     def test_empty_message_rejected_by_validation(self, client):
         response = client.post("/api/chat", json={"message": ""})

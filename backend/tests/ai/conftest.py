@@ -6,6 +6,7 @@ import pytest
 
 from app.db.init import create_schema, seed_default_data
 from app.market.cache import PriceCache
+from tests.support import RecordingMarketDataSource
 
 
 @pytest.fixture
@@ -24,6 +25,11 @@ def price_cache():
     cache.update("AAPL", 100.0)
     cache.update("GOOGL", 50.0)
     return cache
+
+
+@pytest.fixture
+def market_source():
+    return RecordingMarketDataSource()
 
 
 @pytest.fixture(autouse=True)

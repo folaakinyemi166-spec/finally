@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, field_validator
 
 from app.db import DEFAULT_USER_ID, ensure_db
-from app.market import PriceCache
+from app.market import MarketDataSource, PriceCache
 
 
 class WatchlistAddRequest(BaseModel):
@@ -43,12 +43,17 @@ def _entry(ticker: str, price_cache: PriceCache) -> dict:
 
 
 def create_watchlist_router(
-    price_cache: PriceCache, db_path: str | Path | None = None
+    price_cache: PriceCache,
+    market_source: MarketDataSource,
+    db_path: str | Path | None = None,
 ) -> APIRouter:
     """Create the watchlist CRUD router.
 
     Factory pattern injects the PriceCache and db_path without globals,
-    matching the SSE stream router (see app/market/stream.py).
+    matching the SSE stream router (see app/market/stream.py). Also injects
+    the MarketDataSource so add/remove keep the live price feed in sync with
+    the persisted watchlist — otherwise a newly added ticker never gets a
+    price until the app restarts.
     """
     router = APIRouter(prefix="/api/watchlist", tags=["watchlist"])
 
@@ -68,7 +73,7 @@ def create_watchlist_router(
         return [_entry(row["ticker"], price_cache) for row in rows]
 
     @router.post("", status_code=201)
-    def add_ticker(payload: WatchlistAddRequest, response: Response) -> dict:
+    async def add_ticker(payload: WatchlistAddRequest, response: Response) -> dict:
         ticker = payload.ticker
         conn = _conn()
         try:
@@ -83,10 +88,11 @@ def create_watchlist_router(
                 response.status_code = 200
         finally:
             conn.close()
+        await market_source.add_ticker(ticker)
         return _entry(ticker, price_cache)
 
     @router.delete("/{ticker}", status_code=204)
-    def remove_ticker(ticker: str) -> Response:
+    async def remove_ticker(ticker: str) -> Response:
         normalized = ticker.strip().upper()
         if not normalized:
             raise HTTPException(status_code=422, detail="ticker must not be empty")
@@ -99,6 +105,7 @@ def create_watchlist_router(
             conn.commit()
         finally:
             conn.close()
+        await market_source.remove_ticker(normalized)
         return Response(status_code=204)
 
     return router

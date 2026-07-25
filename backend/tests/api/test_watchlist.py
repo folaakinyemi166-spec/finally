@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from app.api.watchlist import create_watchlist_router
 from app.db import DEFAULT_WATCHLIST_TICKERS
 from app.market import PriceCache
+from tests.support import RecordingMarketDataSource
 
 
 @pytest.fixture
@@ -15,10 +16,15 @@ def price_cache() -> PriceCache:
 
 
 @pytest.fixture
-def client(tmp_path, price_cache) -> TestClient:
+def market_source() -> RecordingMarketDataSource:
+    return RecordingMarketDataSource()
+
+
+@pytest.fixture
+def client(tmp_path, price_cache, market_source) -> TestClient:
     db_path = tmp_path / "finally.db"
     app = FastAPI()
-    app.include_router(create_watchlist_router(price_cache, db_path=db_path))
+    app.include_router(create_watchlist_router(price_cache, market_source, db_path=db_path))
     return TestClient(app)
 
 
@@ -81,6 +87,14 @@ class TestAddTicker:
         response = client.post("/api/watchlist", json={})
         assert response.status_code == 422
 
+    def test_adding_new_ticker_syncs_market_source(self, client, market_source):
+        client.post("/api/watchlist", json={"ticker": "pypl"})
+        assert market_source.added == ["PYPL"]
+
+    def test_duplicate_add_still_syncs_market_source(self, client, market_source):
+        client.post("/api/watchlist", json={"ticker": "AAPL"})
+        assert market_source.added == ["AAPL"]
+
 
 class TestRemoveTicker:
     def test_removes_existing_ticker(self, client):
@@ -110,3 +124,11 @@ class TestRemoveTicker:
         second = client.delete("/api/watchlist/AAPL")
         assert first.status_code == 204
         assert second.status_code == 204
+
+    def test_removing_ticker_syncs_market_source(self, client, market_source):
+        client.delete("/api/watchlist/AAPL")
+        assert market_source.removed == ["AAPL"]
+
+    def test_remove_normalizes_ticker_case_for_market_source(self, client, market_source):
+        client.delete("/api/watchlist/aapl")
+        assert market_source.removed == ["AAPL"]
